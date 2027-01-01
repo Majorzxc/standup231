@@ -1,0 +1,7 @@
+{
+  "required": true,
+  "package": "local.standup.mixin",
+  "compatibilityLevel": "JAVA_21",
+  "client": ["PlayerMixin", "EntityMixin", "LocalPlayerMixin", "ScreenEffectMixin"],
+  "injectors": { "defaultRequire": 1 }
+}
