@@ -18,6 +18,8 @@ import org.lwjgl.glfw.GLFW;
 import java.util.UUID;
 
 public class StandUp implements ClientModInitializer {
+    private static boolean autoJump;
+
     @Override
     public void onInitializeClient() {
         KeyMapping.Category category = KeyMapping.Category.register(
@@ -26,13 +28,33 @@ public class StandUp implements ClientModInitializer {
                 "key.standup.stand", InputConstants.Type.KEYSYM, GLFW.GLFW_KEY_V, category));
         KeyMapping climb = KeyBindingHelper.registerKeyBinding(new KeyMapping(
                 "key.standup.climb", InputConstants.Type.KEYSYM, GLFW.GLFW_KEY_G, category));
+        KeyMapping jump = KeyBindingHelper.registerKeyBinding(new KeyMapping(
+                "key.standup.jump", InputConstants.Type.KEYSYM, GLFW.GLFW_KEY_H, category));
 
-        ClientPlayConnectionEvents.DISCONNECT.register((handler, client) -> StandState.forced = null);
+        ClientPlayConnectionEvents.DISCONNECT.register((handler, client) -> {
+            StandState.forced = null;
+            if (autoJump) client.options.keyJump.setDown(false);
+            autoJump = false;
+        });
+
+        // Держим кнопку прыжка нажатой, пока режим включён
+        ClientTickEvents.START_CLIENT_TICK.register(client -> {
+            if (autoJump && client.player != null) client.options.keyJump.setDown(true);
+        });
 
         ClientTickEvents.END_CLIENT_TICK.register(client -> {
             while (stand.consumeClick()) toggle(client);
             while (climb.consumeClick()) climbOut(client);
+            while (jump.consumeClick()) toggleJump(client);
         });
+    }
+
+    private static void toggleJump(Minecraft client) {
+        if (client.player == null) return;
+        autoJump = !autoJump;
+        if (!autoJump) client.options.keyJump.setDown(false);
+        client.player.displayClientMessage(
+                Component.literal(autoJump ? "Автопрыжок включён" : "Автопрыжок выключен"), true);
     }
 
     private static void toggle(Minecraft client) {

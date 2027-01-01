@@ -1,5 +1,6 @@
 {
   "key.category.standup.main": "Stand Up",
   "key.standup.stand": "Stand up / cancel",
-  "key.standup.climb": "Climb out"
+  "key.standup.climb": "Climb out",
+  "key.standup.jump": "Keep jumping"
 }
