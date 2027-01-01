@@ -1,102 +1,58 @@
 package local.standup;
 
-import com.mojang.blaze3d.platform.InputConstants;
-import net.fabricmc.api.ClientModInitializer;
-import net.fabricmc.fabric.api.client.event.lifecycle.v1.ClientTickEvents;
-import net.fabricmc.fabric.api.client.keybinding.v1.KeyBindingHelper;
-import net.fabricmc.fabric.api.client.networking.v1.ClientPlayConnectionEvents;
-import net.minecraft.client.KeyMapping;
-import net.minecraft.client.Minecraft;
+import local.standup.net.ClimbPayload;
+import local.standup.net.SyncPayload;
+import local.standup.net.TogglePayload;
+import net.fabricmc.api.ModInitializer;
+import net.fabricmc.fabric.api.networking.v1.PayloadTypeRegistry;
+import net.fabricmc.fabric.api.networking.v1.ServerPlayConnectionEvents;
+import net.fabricmc.fabric.api.networking.v1.ServerPlayNetworking;
 import net.minecraft.network.chat.Component;
-import net.minecraft.resources.Identifier;
-import net.minecraft.server.MinecraftServer;
 import net.minecraft.server.level.ServerPlayer;
 import net.minecraft.world.entity.Pose;
 import net.minecraft.world.phys.AABB;
-import org.lwjgl.glfw.GLFW;
 
-import java.util.UUID;
-
-public class StandUp implements ClientModInitializer {
-    private static boolean autoJump;
-
+public class StandUp implements ModInitializer {
     @Override
-    public void onInitializeClient() {
-        KeyMapping.Category category = KeyMapping.Category.register(
-                Identifier.fromNamespaceAndPath("standup", "main"));
-        KeyMapping stand = KeyBindingHelper.registerKeyBinding(new KeyMapping(
-                "key.standup.stand", InputConstants.Type.KEYSYM, GLFW.GLFW_KEY_V, category));
-        KeyMapping climb = KeyBindingHelper.registerKeyBinding(new KeyMapping(
-                "key.standup.climb", InputConstants.Type.KEYSYM, GLFW.GLFW_KEY_G, category));
-        KeyMapping jump = KeyBindingHelper.registerKeyBinding(new KeyMapping(
-                "key.standup.jump", InputConstants.Type.KEYSYM, GLFW.GLFW_KEY_H, category));
+    public void onInitialize() {
+        PayloadTypeRegistry.playC2S().register(TogglePayload.TYPE, TogglePayload.CODEC);
+        PayloadTypeRegistry.playC2S().register(ClimbPayload.TYPE, ClimbPayload.CODEC);
+        PayloadTypeRegistry.playS2C().register(SyncPayload.TYPE, SyncPayload.CODEC);
 
-        ClientPlayConnectionEvents.DISCONNECT.register((handler, client) -> {
-            StandState.forced = null;
-            if (autoJump) client.options.keyJump.setDown(false);
-            autoJump = false;
+        ServerPlayNetworking.registerGlobalReceiver(TogglePayload.TYPE, (payload, context) -> {
+            ServerPlayer player = context.player();
+            boolean on = StandState.toggle(player.getUUID());
+            ServerPlayNetworking.send(player, new SyncPayload(player.getUUID(), on));
+            player.displayClientMessage(
+                    Component.literal(on ? "Стою" : "Обычный режим"), true);
         });
 
-        // Держим кнопку прыжка нажатой, пока режим включён
-        ClientTickEvents.START_CLIENT_TICK.register(client -> {
-            if (autoJump && client.player != null) client.options.keyJump.setDown(true);
-        });
+        ServerPlayNetworking.registerGlobalReceiver(ClimbPayload.TYPE, (payload, context) ->
+                tryClimb(context.player()));
 
-        ClientTickEvents.END_CLIENT_TICK.register(client -> {
-            while (stand.consumeClick()) toggle(client);
-            while (climb.consumeClick()) climbOut(client);
-            while (jump.consumeClick()) toggleJump(client);
-        });
+        ServerPlayConnectionEvents.DISCONNECT.register((handler, server) ->
+                StandState.clear(handler.getPlayer().getUUID()));
     }
 
-    private static void toggleJump(Minecraft client) {
-        if (client.player == null) return;
-        autoJump = !autoJump;
-        if (!autoJump) client.options.keyJump.setDown(false);
-        client.player.displayClientMessage(
-                Component.literal(autoJump ? "Автопрыжок включён" : "Автопрыжок выключен"), true);
-    }
-
-    private static void toggle(Minecraft client) {
-        if (client.player == null) return;
-        if (client.getSingleplayerServer() == null) {
-            client.player.displayClientMessage(Component.literal("Только для одиночной игры"), true);
+    private static void tryClimb(ServerPlayer player) {
+        if (fits(player, player.getX(), player.getY(), player.getZ())) {
+            player.displayClientMessage(Component.literal("Здесь и так можно встать"), true);
             return;
         }
-        boolean on = StandState.forced == null;
-        StandState.forced = on ? client.player.getUUID() : null;
-        client.player.displayClientMessage(Component.literal(on ? "Стою" : "Обычный режим"), true);
-    }
-
-    private static void climbOut(Minecraft client) {
-        MinecraftServer server = client.getSingleplayerServer();
-        if (client.player == null || server == null) return;
-        UUID id = client.player.getUUID();
-
-        server.execute(() -> {
-            ServerPlayer player = server.getPlayerList().getPlayer(id);
-            if (player == null) return;
-
-            // Работает только когда над головой низко
-            if (fits(player, player.getX(), player.getY(), player.getZ())) {
-                player.displayClientMessage(Component.literal("Здесь и так можно встать"), true);
-                return;
-            }
-
-            double y = Math.floor(player.getY()) + 2;
-            double x = player.getX();
-            double z = player.getZ();
-            if (!fits(player, x, y, z)) {
-                x = Math.floor(x) + 0.5;
-                z = Math.floor(z) + 0.5;
-            }
-            if (!fits(player, x, y, z)) {
-                player.displayClientMessage(Component.literal("Наверху нет места"), true);
-                return;
-            }
-            StandState.forced = null;
-            player.teleportTo(x, y, z);
-        });
+        double y = Math.floor(player.getY()) + 2;
+        double x = player.getX();
+        double z = player.getZ();
+        if (!fits(player, x, y, z)) {
+            x = Math.floor(x) + 0.5;
+            z = Math.floor(z) + 0.5;
+        }
+        if (!fits(player, x, y, z)) {
+            player.displayClientMessage(Component.literal("Наверху нет места"), true);
+            return;
+        }
+        StandState.clear(player.getUUID());
+        ServerPlayNetworking.send(player, new SyncPayload(player.getUUID(), false));
+        player.teleportTo(x, y, z);
     }
 
     private static boolean fits(ServerPlayer player, double x, double y, double z) {

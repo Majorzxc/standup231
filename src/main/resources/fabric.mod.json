@@ -3,8 +3,11 @@
   "id": "standup",
   "version": "1.0.0",
   "name": "Stand Up",
-  "environment": "client",
-  "entrypoints": { "client": ["local.standup.StandUp"] },
+  "environment": "*",
+  "entrypoints": {
+    "main": ["local.standup.StandUp"],
+    "client": ["local.standup.StandUpClient"]
+  },
   "mixins": ["standup.mixins.json"],
   "depends": {
     "fabricloader": ">=0.18.1",
